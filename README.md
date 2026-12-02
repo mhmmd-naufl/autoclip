@@ -53,22 +53,30 @@ npm install -g 9router
 9router
 
 # 2. Dashboard buka otomatis di localhost:20128
-#    → Connect providers (Groq, OpenAI, DeepSeek, dll.)
+#    → Connect providers (Groq, OpenAI, DeepSeek, agnes, dll.)
 #    → Copy API key
 
-# 3. Set env var
-$env:ROUTER_API_KEY = "<API key dari dashboard>"  # PowerShell
-# atau:
-setx ROUTER_API_KEY "sk-..."
+# 3. Set env var (atau bikin file .env di root proyek)
+# PowerShell:
+$env:ROUTER_API_KEY = "sk-your-9router-key"
+# atau salin .env.example → .env lalu isi:
+cp .env.example .env
 
 # 4. config.yaml sudah default ke 9router
 transcribe:
   provider: "9router"
   9router:
     api_key_env: "ROUTER_API_KEY"
-    model: "whisper-large-v3-turbo"
+    model: "whisper-large-v3-turbo"   # STT (butuh credential Groq/OpenAI di 9router)
     base_url: "http://localhost:20128/v1"
+llm:
+  provider: "9router"
+  model: "agnes/agnes-3.0-flash"      # LLM chat (hook detection + meta)
 ```
+
+> **Catatan:** 9router hanya route STT (Whisper) ke provider yang sudah connect (Groq/OpenAI).
+> Kalau Groq/OpenAI belum ada credential di dashboard 9router, STT otomatis fallback ke `local`
+> (faster-whisper CPU). LLM hook detection tetap jalan via model chat yang tersedia (agnes, claude, gpt, dll.).
 
 **Keunggulan 9router:**
 - Auto-fallback 3-tier: Groq → OpenAI → DeepSeek → free tier
