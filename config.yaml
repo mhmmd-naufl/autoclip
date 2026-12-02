@@ -11,11 +11,16 @@ download:
   merge_format: "mp4"
   quality: "1080p"
 
-# Provider transkripsi: "local" (faster-whisper via CPU) | "groq" | "openai" | "9router"
-# 9router = smart router OpenAI-compatible di localhost:20128 (butuh install `npm i -g 9router`)
-#   → auto-fallback: Groq → OpenAI → DeepSeek → free tier
+# Provider transkripsi: "local" | "groq" | "openai" | "9router"
+# - "local"   = faster-whisper CPU (offline, gratis, tapi lambat di i3: ~1-1.5 jam per video 4 jam)
+# - "groq"    = langsung ke console.groq.com (GRATIS, ~5-10 menit, akurat) ← REKOMENDASI
+# - "openai"  = platform.openai.com (berbayar, ~1x realtime)
+# - "9router" = via router localhost:20128 (hanya bisa kalau provider STT sudah connect di dashboard)
+#
+# Kalau provider cloud gagal (no key, rate-limit, network), pipeline OTOMATIS
+# fallback ke "local tiny" (faster-whisper) supaya tidak stuck.
 transcribe:
-  provider: "9router"
+  provider: "groq"
   groq:
     api_key_env: "GROQ_API_KEY"
     model: "whisper-large-v3-turbo"

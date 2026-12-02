@@ -32,7 +32,22 @@ BASE_URLS = {
 }
 
 
+def _load_dotenv() -> None:
+    """Muat .env dari root proyek ke os.environ (tanpa overwrite yang sudah ada)."""
+    import os
+    env_file = Path(__file__).resolve().parent.parent / ".env"
+    if not env_file.exists():
+        return
+    for line in env_file.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, _, v = line.partition("=")
+        os.environ.setdefault(k.strip(), v.strip())
+
+
 def _api_key(cfg: Config, provider: str) -> str:
+    _load_dotenv()
     section = cfg.data.get("transcribe", {}) or {}
     prov_cfg = section.get(provider, {}) or {}
     env_var = prov_cfg.get("api_key_env") or {
@@ -136,14 +151,104 @@ def _transcribe_openai_compatible(
     return result
 
 
+def _fallback_local(
+    video_path: Path,
+    out_dir: Path,
+    cfg: Config,
+    progress=None,
+    reason: str = "",
+) -> dict:
+    """Fallback ke faster-whisper lokal (model tiny / CPU int8) supaya pipeline tidak stuck.
+    Dipanggil secara inline agar tidak circular dispatch ke transcribe_cloud()."""
+    log.warning("Fallback ke transkripsi lokal: %s", reason)
+    import time as _time
+
+    from faster_whisper import WhisperModel
+
+    model_name = "tiny"
+    language = cfg.get("whisper.language", "id")
+
+    log.info("Load fallback model %s (CPU int8)", model_name)
+    t0 = _time.time()
+    model = WhisperModel(model_name, device="cpu", compute_type="int8")
+    log.info("Model siap dalam %.1fs", _time.time() - t0)
+
+    t1 = _time.time()
+    # Coba dengan VAD dulu; kalau hasilnya 0 segmen, coba tanpa VAD
+    # (VAD bisa terlalu agresif untuk video musik / non-speech).
+    segments_iter, info = model.transcribe(str(video_path), language=language, word_timestamps=True, vad_filter=True)
+    vad_segments = []
+    for seg in segments_iter:
+        vad_segments.append(
+            {"id": seg.id, "start": round(seg.start, 2), "end": round(seg.end, 2), "text": seg.text.strip(), "_words": seg.words}
+        )
+        if progress and (info.duration or 0) > 0:
+            pct = min(100.0, seg.end / info.duration * 100.0)
+            progress(pct, seg.end, info.duration, 0.0)
+
+    if not vad_segments:
+        log.info("VAD buang semua audio. Coba transkripsi ulang tanpa VAD...")
+        segments_iter, info = model.transcribe(str(video_path), language=language, word_timestamps=True, vad_filter=False)
+        vad_segments = []
+        for seg in segments_iter:
+            vad_segments.append(
+                {"id": seg.id, "start": round(seg.start, 2), "end": round(seg.end, 2), "text": seg.text.strip(), "_words": seg.words}
+            )
+            if progress and (info.duration or 0) > 0:
+                pct = min(100.0, seg.end / info.duration * 100.0)
+                progress(pct, seg.end, info.duration, 0.0)
+
+    segments = []
+    words = []
+    total_dur = info.duration or 0.0
+    for v in vad_segments:
+        segments.append({"id": v["id"], "start": v["start"], "end": v["end"], "text": v["text"]})
+        if v.get("_words"):
+            for w in v["_words"]:
+                words.append(
+                    {
+                        "text": w.word,
+                        "start": round(w.start, 2),
+                        "end": round(w.end, 2),
+                        "prob": None,
+                    }
+                )
+
+    result = {
+        "segments": segments,
+        "words": words,
+        "language": language,
+        "model": f"tiny (fallback)",
+        "detected_language": info.language,
+        "duration": info.duration,
+        "provider": "local-fallback",
+    }
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "transcript.json").write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
+    log.info("Fallback selesai dalam %.1fs: %d segmen, %d kata", _time.time() - t1, len(segments), len(words))
+    return result
+
+
 def transcribe_cloud(
     video_path: Path,
     out_dir: Path,
     cfg: Config,
     progress=None,
+    fallback: bool = True,
 ) -> dict:
-    """Transkripsi video via provider cloud (groq/openai/9router)."""
+    """Transkripsi video via provider cloud (groq/openai/9router).
+
+    Kalau gagal (API key hilang, rate-limit, network) & fallback=True,
+    otomatis lanjut ke faster-whisper lokal `tiny` supaya pipeline tidak stuck.
+    """
     provider = cfg.get("transcribe.provider", "groq") or "groq"
-    if provider in ("groq", "openai", "9router"):
+    if provider not in ("groq", "openai", "9router"):
+        raise ValueError(f"Provider '{provider}' tidak dikenal. Pilih: local, groq, openai, 9router.")
+
+    try:
         return _transcribe_openai_compatible(video_path, out_dir, cfg, provider=provider, progress=progress)
-    raise ValueError(f"Provider '{provider}' tidak dikenal. Pilih: local, groq, openai, 9router.")
+    except Exception as e:
+        if not fallback:
+            raise
+        log.warning("Cloud transkripsi (%s) gagal: %s", provider, e)
+        return _fallback_local(video_path, out_dir, cfg, progress=progress, reason=str(e))

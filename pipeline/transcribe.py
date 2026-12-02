@@ -31,11 +31,11 @@ def transcribe(
     }
     """
     provider = cfg.get("transcribe.provider", "local") or "local"
-    if provider in ("groq", "openai"):
+    if provider in ("groq", "openai", "9router"):
         from . import transcribe_cloud
 
-        log.info("Pakai provider cloud transkripsi: %s", provider)
-        return transcribe_cloud.transcribe_cloud(video_path, out_dir, cfg, progress=progress)
+        log.info("Pakai provider cloud transkripsi: %s (fallback ke local tiny kalau gagal)", provider)
+        return transcribe_cloud.transcribe_cloud(video_path, out_dir, cfg, progress=progress, fallback=True)
 
     from faster_whisper import WhisperModel
 
@@ -50,39 +50,53 @@ def transcribe(
     log.info("Model siap dalam %.1fs", time.time() - t0)
 
     t1 = time.time()
+    # Coba VAD dulu; kalau hasil 0 segmen, ulang tanpa VAD
+    # (VAD terlalu agresif untuk video musik / non-speech).
     segments_iter, info = model.transcribe(
         str(video_path),
         language=language,
         word_timestamps=True,
         vad_filter=True,
     )
+    vad_results = []
+    for seg in segments_iter:
+        vad_results.append({"seg": seg, "words": list(seg.words) if seg.words else []})
+        if progress and (info.duration or 0) > 0:
+            pct = min(100.0, seg.end / info.duration * 100.0)
+            progress(pct, seg.end, info.duration, 0.0)
+
+    if not vad_results:
+        log.info("VAD buang semua audio. Ulang tanpa VAD...")
+        segments_iter, info = model.transcribe(
+            str(video_path),
+            language=language,
+            word_timestamps=True,
+            vad_filter=False,
+        )
+        vad_results = []
+        for seg in segments_iter:
+            vad_results.append({"seg": seg, "words": list(seg.words) if seg.words else []})
+            if progress and (info.duration or 0) > 0:
+                pct = min(100.0, seg.end / info.duration * 100.0)
+                progress(pct, seg.end, info.duration, 0.0)
 
     segments = []
     words = []
     total_dur = info.duration or 0.0
-    last_logged = 0.0
-
-    for seg in segments_iter:
+    for vr in vad_results:
+        seg = vr["seg"]
         segments.append(
             {"id": seg.id, "start": round(seg.start, 2), "end": round(seg.end, 2), "text": seg.text.strip()}
         )
-        if seg.words:
-            for w in seg.words:
-                words.append(
-                    {
-                        "text": w.word,
-                        "start": round(w.start, 2),
-                        "end": round(w.end, 2),
-                        "prob": round(w.probability, 3) if w.probability is not None else None,
-                    }
-                )
-        # progress per segmen
-        if progress and total_dur > 0:
-            pct = min(100.0, seg.end / total_dur * 100.0)
-            now = time.time()
-            if now - last_logged > 5.0 or seg.end >= total_dur:
-                last_logged = now
-                progress(pct, seg.end, total_dur, 0.0)
+        for w in vr["words"]:
+            words.append(
+                {
+                    "text": w.word,
+                    "start": round(w.start, 2),
+                    "end": round(w.end, 2),
+                    "prob": round(w.probability, 3) if w.probability is not None else None,
+                }
+            )
 
     out_dir.mkdir(parents=True, exist_ok=True)
     result = {
