@@ -1,0 +1,1 @@
+"""Smart Auto-Clipper pipeline."""

@@ -1,0 +1,53 @@
+# Preset crop global
+# Nilai x, y, w, h dalam piksel sumber (asumsi 1920x1080).
+# Ubah sesuai layout streamer.
+
+live_game:
+  gameplay:
+    x: 0
+    y: 0
+    w: 1920
+    h: 1080
+  facecam:
+    # Kosong / null = belum di-set, akan ditanyakan saat proses
+    x: null
+    y: null
+    w: null
+    h: null
+
+podcast:
+  gameplay:
+    x: 0
+    y: 0
+    w: 1920
+    h: 1080
+  facecam:
+    x: null
+    y: null
+    w: null
+    h: null
+
+reality_show:
+  gameplay:
+    x: 0
+    y: 0
+    w: 1920
+    h: 1080
+  facecam:
+    x: null
+    y: null
+    w: null
+    h: null
+
+custom:
+  description: "Custom — atur manual via form di web UI"
+  gameplay:
+    x: 0
+    y: 0
+    w: 1920
+    h: 1080
+  facecam:
+    x: 1600
+    y: 900
+    w: 320
+    h: 180

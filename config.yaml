@@ -1,0 +1,63 @@
+# Smart Auto-Clipper config
+# Semua path relatif terhadap root proyek (C:\Coding\AutoCLip)
+
+ffmpeg:
+  # Folder ekstrak ffmpeg (diset otomatis oleh setup.py)
+  bin_dir: "tools/ffmpeg/bin"
+
+download:
+  format: "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best"
+  output_dir: "output"
+  merge_format: "mp4"
+  quality: "1080p"
+
+# Provider transkripsi: "local" (faster-whisper via CPU) | "groq" | "openai" | "9router"
+# 9router = smart router OpenAI-compatible di localhost:20128 (butuh install `npm i -g 9router`)
+#   → auto-fallback: Groq → OpenAI → DeepSeek → free tier
+transcribe:
+  provider: "9router"
+  groq:
+    api_key_env: "GROQ_API_KEY"
+    model: "whisper-large-v3-turbo"
+  openai:
+    api_key_env: "OPENAI_API_KEY"
+    model: "whisper-1"
+  9router:
+    api_key_env: "ROUTER_API_KEY"     # API key dari dashboard 9router
+    model: "whisper-large-v3-turbo"   # passthrough ke Groq
+    base_url: "http://localhost:20128/v1"
+
+whisper:
+  model: "small"
+  language: "id"
+  device: "cpu"
+  compute_type: "int8"
+
+clips:
+  default_duration: 30
+  min_duration: 20
+  max_duration: 120
+  max_clips: 15
+  merge_gap: 10        # detik, gap antar marker heatmap yang masih dianggap satu cluster
+  heatmap_threshold: 0.4
+  snap_to_pause: true
+  min_pause: 0.3      # detik, jeda bicara minimal untuk snap
+
+export:
+  # "both" | "gameplay_only" | "facecam_only"
+  mode: "both"
+  source_keep: true   # simpan source.mp4 setelah crop
+  keep_source: true
+
+presets:
+  dir: "presets"
+  default: "global"
+
+# LLM untuk hook detection + viral scoring + hashtag.
+# Kosongkan provider untuk skip LLM (pipeline jalan tanpa hook score).
+llm:
+  provider: "9router"   # "9router" | "groq" | "openai" | "" (kosong = skip)
+  api_base: "http://localhost:20128/v1"
+  api_key_env: "ROUTER_API_KEY"
+  model: "deepseek-v3"  # model chat: deepseek-v3, claude-3.5, gpt-4o, dll.
+  api_key: ""          # (opsional) API key langsung, override env var

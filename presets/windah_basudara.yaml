@@ -1,0 +1,16 @@
+# Preset crop khusus streamer: windah basudara
+# Edit nilai facecam sesuai posisi actual face cam-nya.
+
+live_game:
+  gameplay:
+    x: 0
+    y: 0
+    w: 1920
+    h: 1080
+  facecam:
+    # Contoh: facecam di pojok kanan bawah, 320x180
+    # Sesuaikan dengan layout actual stream
+    x: 1600
+    y: 900
+    w: 320
+    h: 180

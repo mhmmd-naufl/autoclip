@@ -1,0 +1,31 @@
+# Python
+venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# Pipeline output
+output/
+
+# FFmpeg binaries (di-unduh via setup.py, jangan di-commit)
+tools/
+
+# Local presets (override streamer-specific)
+presets/*.local.yaml
+
+# Logs & temp
+*.log
+tmp/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/

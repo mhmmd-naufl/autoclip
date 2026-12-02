@@ -1,0 +1,13 @@
+# AutoCLip — Python dependencies
+# Install: pip install -r requirements.txt
+
+# Core pipeline
+yt-dlp>=2024.11.0
+faster-whisper>=1.0.0
+av==13.1.0            # pinned: faster-whisper 1.2.1 not compatible with av 19+
+rich>=13.0.0
+PyYAML>=6.0
+openai>=1.30.0         # untuk provider cloud transkripsi (Groq / OpenAI)
+
+# Web UI (Streamlit)
+streamlit>=1.30.0
