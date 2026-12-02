@@ -24,11 +24,18 @@ log = logging.getLogger(__name__)
 HOOK_PROMPT = """\
 Kamu adalah viral content strategist TikTok/Shorts. Dari transkripsi + heatmap berikut, deteksi 5 momen paling viral.
 
+CATATAN PENTING:
+- Transkripsi punya timestamp absolut dari video (bisa mulai dari 0 atau offset).
+- Heatmap juga timestamp absolut (biasanya 0-akhir video).
+- JANGAN menolak karena "mismatch". Asumsikan transkripsi = audio lengkap video,
+  heatmap = replay zone. Ambil 5 momen terbaik dari KOMBINASI keduanya.
+- Kalau transkripsi panjang >20 menit, fokus ke segmen paling padat & emosional.
+
 Input:
-- Transkripsi (word-level, dengan timestamp):
+- Transkripsi (word-level):
 {transcript}
 
-- Heatmap (zona yang paling banyak diputar ulang):
+- Heatmap (zona yang paling banyak diputar ulang, top 30):
 {heatmap}
 
 - Video: {title} ({duration}s)
@@ -50,12 +57,13 @@ Kembalikan JSON array (tanpa markdown), 5 objek:
 ]
 
 Aturan:
-- start/end dalam detik (absolute, dari 0 detik video)
-- viral_score 0.0-1.0 (1.0 = sangat viral)
+- start/end: detik absolut dari video (0 = mulai, {duration} = akhir).
+  Cocokan dengan timestamp di transkripsi & heatmap.
+- viral_score: 0.0-1.0 (1.0 = sangat viral)
 - hook_text: kalimat pertama yang bikin orang berhenti scroll
 - thumbnail_caption: teks BESAR di thumbnail (max 6 kata, impactful)
 - alt_hook: alternatif hook yang bisa di-A/B test
-- hashtags: 3-5 hashtag mix (niche + trending + lokal)
+- hashtags: 3-5 hashtag mix (niche + trending + lokal Indonesia)
 - Prioritaskan: rage/fail, hot take, celebration, funny reaction
 - Kalau ada kata kunci viral (gila, nggk mungkin, anjay, BRO, BROK, dll) → boost score
 """
@@ -88,13 +96,29 @@ Aturan:
 
 # ── LLM client ────────────────────────────────────────────────────────────────
 
+def _load_dotenv() -> None:
+    """Muat .env dari root proyek ke os.environ (tanpa overwrite env yang sudah ada)."""
+    import os
+    env_file = Path(__file__).resolve().parent.parent / ".env"
+    if not env_file.exists():
+        return
+    for line in env_file.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, _, v = line.partition("=")
+        os.environ.setdefault(k.strip(), v.strip())
+
+
 def _get_client(cfg: Config):
     """Buat OpenAI-compatible client dari config."""
     from openai import OpenAI
 
+    _load_dotenv()
+
     section = cfg.data.get("llm", {}) or {}
     provider = section.get("provider") or "9router"
-    model = section.get("model") or "deepseek-v3"
+    model = section.get("model") or "agnes/agnes-3.0-flash"
 
     if provider == "9router":
         api_base = section.get("api_base") or "http://localhost:20128/v1"
@@ -142,19 +166,21 @@ def detect_hooks(
     """
     client, model, provider = _get_client(cfg)
 
-    # Build compact transcript (last 200 words + heatmap zones)
+    # Build compact transcript: sample merata ke 500 kata (bukan "last N")
+    # supaya LLM dapat konteks penuh tanpa prompt terlalu besar.
     words = transcript.get("words", [])
-    if len(words) > 400:
-        # Sample: every 2nd word to keep prompt small
-        words = words[::2]
+    max_words = 500
+    if len(words) > max_words:
+        step = max(1, len(words) // max_words)
+        words = words[::step]
     compact_transcript = "\n".join(
         f"  [{w['start']:.1f}-{w['end']:.1f}] {w['text']}"
-        for w in words[-300:]
+        for w in words
     )
 
     compact_heatmap = "\n".join(
         f"  [{m['start_time']:.0f}-{m['end_time']:.0f}s] heat={m['value']:.2f}"
-        for m in heatmap[:20]
+        for m in heatmap[:30]
     )
 
     prompt = HOOK_PROMPT.format(
@@ -185,15 +211,39 @@ def detect_hooks(
         if raw.startswith("json"):
             raw = raw[4:]
 
+    # LLM kadang kirim: [a, b, c]  (JSON array)
+    #           ATAU: a}\n{b}\n{c  (multiple JSON objects, kadang tanpa array)
+    raw_clean = raw.strip()
     try:
-        hooks = json.loads(raw)
-    except json.JSONDecodeError as e:
-        log.warning("LLM return bukan JSON valid: %s", e)
-        return []
-
-    if not isinstance(hooks, list):
-        log.warning("LLM return bukan list: %s", type(hooks))
-        return []
+        parsed = json.loads(raw_clean)
+        if isinstance(parsed, list):
+            hooks = parsed
+        elif isinstance(parsed, dict):
+            hooks = [parsed]
+        else:
+            hooks = []
+    except json.JSONDecodeError:
+        # Fallback: scan brace-balanced objects dari text mentah.
+        hooks = []
+        depth = 0
+        start = -1
+        for i, ch in enumerate(raw_clean):
+            if ch == "{":
+                if depth == 0:
+                    start = i
+                depth += 1
+            elif ch == "}":
+                if depth > 0:
+                    depth -= 1
+                    if depth == 0 and start >= 0:
+                        snippet = raw_clean[start:i+1]
+                        try:
+                            obj = json.loads(snippet)
+                            if isinstance(obj, dict) and ("clip_id" in obj or "start" in obj):
+                                hooks.append(obj)
+                        except json.JSONDecodeError:
+                            pass
+                        start = -1
 
     # Clamp to 5
     hooks = hooks[:5]
